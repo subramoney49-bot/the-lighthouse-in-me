@@ -215,6 +215,8 @@ export interface Order {
   licencePhone?: string
   journalCode?: string
   needsManualCode?: boolean
+  retryAlertSent?: boolean
+  licenceSentLate?: string
   posted?: boolean
   emailSent?: boolean
   source?: string
@@ -262,7 +264,7 @@ async function sendViaResend(to: string, subject: string, html: string): Promise
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [to], subject, html }),
+      body: JSON.stringify({ from, to: to.split(",").map((x) => x.trim()).filter(Boolean), subject, html }),
     })
     if (!res.ok) console.error("Resend failed", res.status, await res.text())
     return res.ok
@@ -298,5 +300,39 @@ export async function sendEmail(to: string, subject: string, html: string): Prom
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Ebook licence email to the buyer (used by the PayFast ITN and the retry job)
+// ---------------------------------------------------------------------------
+export const siteOrigin = () => env("URL") || "https://reshma.co.za"
+
+export async function sendEbookLicenceEmail(order: Order, siteUrl = siteOrigin()): Promise<boolean> {
+  const name = escapeHtml(order.firstName)
+  const localCell = (order.licencePhone || order.cell || "").replace(/^\+27/, "0")
+  const journalLink = `${siteUrl}/journal/?code=${encodeURIComponent(order.journalCode ?? "")}`
+  const codeBlock = (code: string) =>
+    `<p style="font-size:22px;font-weight:bold;letter-spacing:2px;margin:16px 0">${escapeHtml(code)}</p>`
+  const button = (href: string, label: string) =>
+    `<p style="margin:12px 0"><a href="${href}" style="background:#1d3447;color:#fdfbf7;padding:12px 20px;border-radius:999px;text-decoration:none;font-weight:bold;display:inline-block">${label}</a></p>`
+  const sign = `<p>With warm regards,<br>Reshma Subramoney<br><a href="${siteUrl}">${siteUrl.replace(/^https?:\/\//, "")}</a></p><p style="color:#666;font-size:13px">Please do not reply to this email. For any queries, email <a href="mailto:lighthouseinme@gmail.com">lighthouseinme@gmail.com</a>.</p>`
+  return sendEmail(
+    order.email,
+    "Your licence code for The Lighthouse in Me",
+    `<p>Dear ${name},</p>
+     <p>Thank you for buying <em>The Lighthouse in Me</em>. Your payment is confirmed. Your personal licence code is:</p>
+     ${codeBlock(order.ebookCode ?? "")}
+     <p><strong>How to unlock the book:</strong></p>
+     <ol>
+       <li>Open the reader with the button below.</li>
+       <li>Tap <strong>Access Full Book With A Code</strong>.</li>
+       <li>Enter your cellphone number <strong>${escapeHtml(localCell)}</strong> and the licence code above.</li>
+       <li>We'll SMS you a one-time code. Enter it, and the full book opens.</li>
+     </ol>
+     ${button(READER_URL(), "Open the reader")}
+     <p>Your licence works on one device, so unlock it on the phone or tablet you'll read on. Tip: add the reader to your home screen so it's always one tap away.</p>
+     ${order.journalCode ? `<p>Your free <em>Seven Days to Reclaim Your Worth</em> journal code is:</p>${codeBlock(order.journalCode)}${button(journalLink, "Open the journal")}` : ""}
+     <p>Please keep your licence code private.</p>${sign}`,
   )
 }

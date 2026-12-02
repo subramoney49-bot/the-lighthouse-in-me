@@ -2,7 +2,7 @@ import type { Config, Context } from "@netlify/functions"
 import {
   PRODUCTS, payfastConfig, paramString, signature, orders, accessCodes,
   newAccessCode, SHARED_CODE, sendEmail, escapeHtml, READER_URL, SALES_EMAIL,
-  issueReaderLicence, notifyWhatsApp, type Order,
+  issueReaderLicence, notifyWhatsApp, sendEbookLicenceEmail, type Order,
 } from "../shared/shop.mts"
 
 // PayFast Instant Transaction Notification (ITN).
@@ -114,31 +114,13 @@ export default async (req: Request, context: Context) => {
   const sign = `<p>With warm regards,<br>Reshma Subramoney<br><a href="${siteUrl}">${siteUrl.replace(/^https?:\/\//, "")}</a></p><p style="color:#666;font-size:13px">Please do not reply to this email. For any queries, email <a href="mailto:lighthouseinme@gmail.com">lighthouseinme@gmail.com</a>.</p>`
 
   if (order.product === "ebook" && order.ebookCode) {
-    const localCell = (order.licencePhone || order.cell).replace(/^\+27/, "0")
-    order.emailSent = await sendEmail(
-      order.email,
-      "Your licence code for The Lighthouse in Me",
-      `<p>Dear ${name},</p>
-       <p>Thank you for buying <em>The Lighthouse in Me</em>. Your payment is confirmed. Your personal licence code is:</p>
-       ${codeBlock(order.ebookCode)}
-       <p><strong>How to unlock the book:</strong></p>
-       <ol>
-         <li>Open the reader with the button below.</li>
-         <li>Tap <strong>Access Full Book With A Code</strong>.</li>
-         <li>Enter your cellphone number <strong>${escapeHtml(localCell)}</strong> and the licence code above.</li>
-         <li>We'll SMS you a one-time code. Enter it, and the full book opens.</li>
-       </ol>
-       ${button(READER_URL(), "Open the reader")}
-       <p>Your licence works on one device, so unlock it on the phone or tablet you'll read on. Tip: add the reader to your home screen so it's always one tap away.</p>
-       ${order.journalCode ? `<p>Your free <em>Seven Days to Reclaim Your Worth</em> journal code is:</p>${codeBlock(order.journalCode)}${button(journalLink, "Open the journal")}` : ""}
-       <p>Please keep your licence code private.</p>${sign}`,
-    )
+    order.emailSent = await sendEbookLicenceEmail(order, siteUrl)
   } else if (order.product === "ebook") {
     order.emailSent = await sendEmail(
       order.email,
       "Your order of The Lighthouse in Me",
       `<p>Dear ${name},</p>
-       <p>Thank you for buying the ebook of <em>The Lighthouse in Me</em>. Your payment is confirmed, and your personal licence code will be sent to you shortly.</p>${sign}`,
+       <p>Thank you for buying the ebook of <em>The Lighthouse in Me</em>. Your payment is confirmed. Your personal licence code is being prepared and will be emailed to you shortly, usually within 15 minutes.</p>${sign}`,
     )
   } else if (order.product === "paperback") {
     order.emailSent = await sendEmail(
@@ -181,7 +163,7 @@ export default async (req: Request, context: Context) => {
 
   await sendEmail(
     SALES_EMAIL(),
-    `${order.needsManualCode ? "ACTION NEEDED - create a reader licence: " : ""}New ${order.product} order: ${order.firstName} ${order.lastName} (R${order.amount})`,
+    `${order.needsManualCode ? "Licence delayed (retrying automatically) - " : ""}New ${order.product} order: ${order.firstName} ${order.lastName} (R${order.amount})`,
     `<p><strong>${order.product === "ereader" ? `Custom e-reader for an author — please contact the buyer${order.bookTitle ? ` (book: ${escapeHtml(order.bookTitle)})` : ""}` : order.product === "paperback" ? "Paperback — please post" : order.product === "collect" ? "Paperback — COLLECTION (no delivery), please contact buyer to arrange" : order.product === "test" ? "Test payment" : "Ebook"}</strong></p>
      <p>Buyer email ${order.emailSent ? "sent" : "NOT sent - please send the code yourself"}.</p>
      <p>Name: ${escapeHtml(order.firstName + " " + order.lastName)}<br>
@@ -190,14 +172,14 @@ export default async (req: Request, context: Context) => {
      PostNet branch: ${escapeHtml(order.postnet || "-")}<br>
      Amount: R${order.amount}<br>
      PayFast ref: ${escapeHtml(order.pfPaymentId ?? "")}<br>
-     ${order.product === "ereader" ? "" : `${order.product === "ebook" ? (order.ebookCode ? `Reader licence issued automatically for ${escapeHtml(order.licencePhone ?? order.cell)}` : "NO LICENCE - the reader could not be reached. Create one on the Reader Admin app and send it to the buyer.") : `Code issued: ${order.journalCode ?? "NONE"}`}`}</p>`,
+     ${order.product === "ereader" ? "" : `${order.product === "ebook" ? (order.ebookCode ? `Reader licence issued automatically for ${escapeHtml(order.licencePhone ?? order.cell)}` : "NO LICENCE YET - the reader could not be reached. The website will keep retrying every 10 minutes and email you when the code has been sent. If you get another alert, create a licence on Reader Admin and send it to the buyer.") : `Code issued: ${order.journalCode ?? "NONE"}`}`}</p>`,
   )
 
   // WhatsApp alert to Reshma (only if CALLMEBOT_APIKEY is set)
   const label = order.product === "ebook" ? "Ebook" : order.product === "paperback" ? "Paperback (post)" : order.product === "collect" ? "Paperback (collect)" : order.product === "ereader" ? "Custom e-reader" : "Test"
   await notifyWhatsApp(
     `New sale: ${label} R${order.amount}\n${order.firstName} ${order.lastName}\n${order.cell || order.email}` +
-    (order.product === "ebook" ? (order.ebookCode ? "\nLicence code sent automatically." : "\nACTION NEEDED: create a licence on Reader Admin.") : ""),
+    (order.product === "ebook" ? (order.ebookCode ? "\nLicence code sent automatically." : "\nLicence not created yet - retrying automatically.") : ""),
   )
 
   return ok()
