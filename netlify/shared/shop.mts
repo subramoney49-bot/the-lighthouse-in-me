@@ -98,15 +98,18 @@ export async function issueReaderLicence(name: string, cell: string): Promise<{ 
   const key = env("READER_ADMIN_KEY")
   if (!key) { console.error("READER_ADMIN_KEY is not set"); return null }
   const api = new URL(".netlify/functions/reader", READER_URL()).toString()
+  const phone = intlCell(cell)
+  const validCell = /^\+[1-9]\d{7,14}$/.test(phone)
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(api, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ action: "admin-issue", name, phone: intlCell(cell) }),
+        // No usable cellphone number: create an unlinked licence; the buyer links their own number by SMS.
+        body: JSON.stringify(validCell ? { action: "admin-issue", name, phone } : { action: "admin-create", name }),
       })
       const j = (await res.json().catch(() => ({}))) as { code?: string; phone?: string; error?: string }
-      if (res.ok && j.code) return { code: j.code, phone: j.phone || intlCell(cell) }
+      if (res.ok && j.code) return { code: j.code, phone: j.phone || (validCell ? phone : "") }
       console.error("Reader licence failed", res.status, j.error)
       if (res.status < 500) return null
     } catch (e) {
@@ -327,7 +330,7 @@ export async function sendEbookLicenceEmail(order: Order, siteUrl = siteOrigin()
      <ol>
        <li>Open the reader with the button below.</li>
        <li>Tap <strong>Access Full Book With A Code</strong>.</li>
-       <li>Enter your cellphone number <strong>${escapeHtml(localCell)}</strong> and the licence code above.</li>
+       <li>${localCell ? `Enter your cellphone number <strong>${escapeHtml(localCell)}</strong> and the licence code above.` : "Enter your cellphone number and the licence code above. The first number you use becomes the one linked to your licence."}</li>
        <li>We'll SMS you a one-time code. Enter it, and the full book opens.</li>
      </ol>
      ${button(READER_URL(), "Open the reader")}

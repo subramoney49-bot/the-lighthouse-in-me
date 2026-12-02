@@ -13,6 +13,8 @@ export default async () => {
   for (const b of blobs) {
     const order = (await store.get(b.key, { type: "json" })) as Order | null
     if (!order || order.status !== "paid" || order.product !== "ebook" || !order.needsManualCode || order.ebookCode) continue
+    // Only recent orders (older ones were before automatic licences and are handled by hand)
+    if (Date.now() - Date.parse(order.paidAt ?? order.createdAt) > 3 * 24 * 60 * 60 * 1000) continue
 
     const who = `${order.firstName} ${order.lastName}`
     const lic = await issueReaderLicence(who, order.cell)
